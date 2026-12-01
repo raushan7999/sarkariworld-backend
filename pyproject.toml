@@ -8,8 +8,10 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
+    "asyncmy>=0.2.18",
     "asyncpg>=0.31.0",
     "bcrypt>=5.0.0",
+    "cryptography>=50.0.1",
     "fastapi[standard]>=0.141.1",
     "google-auth>=2.57.1",
     "markdown-it-py>=4.2.0",

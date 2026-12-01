@@ -1,4 +1,4 @@
-"""WebUrl ORM model, mapped onto the Prisma-managed `"WebUrl"` table."""
+"""WebUrl ORM model, mapped onto the `WebUrl` table (MySQL)."""
 
 from datetime import datetime
 

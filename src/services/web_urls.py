@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, func, or_, select, update
+from sqlalchemy import ColumnElement, CursorResult, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.web_url import WebUrl
@@ -66,10 +66,14 @@ async def list_urls(
     # the meaningful second key: newest-added first when sorting newest,
     # longest-waiting first when sorting oldest. `id` stays last so paging over
     # rows sharing a timestamp is still stable.
+    #
+    # MySQL sorts NULL lowest: DESC puts unviewed rows last and ASC puts them
+    # first, which is exactly the NULLS LAST / NULLS FIRST this used to spell.
+    order: list[ColumnElement[Any]]
     if sort == "newest":
-        order = [WebUrl.last_viewed_at.desc().nulls_last(), WebUrl.created_at.desc()]
+        order = [WebUrl.last_viewed_at.desc(), WebUrl.created_at.desc()]
     else:
-        order = [WebUrl.last_viewed_at.asc().nulls_first(), WebUrl.created_at.asc()]
+        order = [WebUrl.last_viewed_at.asc(), WebUrl.created_at.asc()]
 
     total = await session.scalar(select(func.count()).select_from(statement.subquery()))
     result = await session.execute(

@@ -1,24 +1,25 @@
-"""Article ORM model, mapped onto the Prisma-managed `"Article"` table."""
+"""Article ORM model, mapped onto the `Article` table (MySQL)."""
 
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Enum, FetchedValue, Integer, String, Text, func
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
+from sqlalchemy import JSON, Enum, FetchedValue, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db.base import Base
+from src.db.types import AwareDateTime
 from src.models.enums import ArticleCategory, ArticleStatus
 
 
 class Article(Base):
-    # Quoted PascalCase — SQLAlchemy would otherwise emit `article`.
+    # PascalCase — MySQL table names are case-sensitive on Linux, and a
+    # separate lowercase `article` table exists in the same database.
     __tablename__ = "Article"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     title: Mapped[str] = mapped_column(Text, default="Untitled")
     description: Mapped[str] = mapped_column(Text, default="")
-    slug: Mapped[str] = mapped_column(Text, unique=True)
+    slug: Mapped[str] = mapped_column(String(255), unique=True)
     category: Mapped[ArticleCategory] = mapped_column(
         Enum(
             ArticleCategory,
@@ -40,9 +41,8 @@ class Article(Base):
         ),
         default=ArticleStatus.DRAFT,
     )
-    #published_at: Mapped[datetime | None] = mapped_column(default=None)
-    from sqlalchemy import DateTime
-    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True),nullable=True)
+    # Timezone-aware: was `timestamptz` in Postgres. See `AwareDateTime`.
+    published_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), default=None)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     # No `onupdate` and no trigger: the write is explicit, in
     # `services.articles.update`, so it can be conditional on something having
@@ -55,21 +55,18 @@ class Article(Base):
     author_id: Mapped[str | None] = mapped_column(Text, default=None)
     author_name: Mapped[str | None] = mapped_column(Text, default=None)
 
-    instagram_post_url: Mapped[list[Any]] = mapped_column(JSONB, default=list)
-    youtube_video_url: Mapped[list[Any]] = mapped_column(JSONB, default=list)
-    faq: Mapped[list[Any]] = mapped_column(JSONB, default=list)
-    links: Mapped[list[Any]] = mapped_column(JSONB, default=list)
+    instagram_post_url: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    youtube_video_url: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    faq: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    links: Mapped[list[Any]] = mapped_column(JSON, default=list)
     cover_image_url: Mapped[str | None] = mapped_column(Text, default=None)
 
-    search_keyword: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    search_keyword: Mapped[list[str]] = mapped_column(JSON, default=list)
     meta_title: Mapped[str | None] = mapped_column(String(60), default=None)
     meta_description: Mapped[str | None] = mapped_column(String(160), default=None)
 
-    # GENERATED ALWAYS ... STORED in Postgres, so they refresh on every title
-    # change. Mapped so the search query can reference them; never written.
-    title_search: Mapped[Any | None] = mapped_column(
-        TSVECTOR, server_default=FetchedValue()
-    )
+    # GENERATED ALWAYS ... STORED, so it refreshes on every title change.
+    # Mapped so search can read it; never written.
     title_normalized: Mapped[str | None] = mapped_column(
         Text, server_default=FetchedValue()
     )

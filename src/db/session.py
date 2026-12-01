@@ -8,6 +8,8 @@ query — so building it at import time is safe.
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
@@ -22,13 +24,31 @@ from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+
+def _utc_offset(zone_name: str) -> str:
+    """`Asia/Kolkata` -> `+05:30`.
+
+    MySQL only accepts named zones when its time zone tables are loaded, which
+    the stock Docker image does not do; an offset always works. Fine for IST,
+    which has no daylight saving.
+    """
+    offset = datetime.now(ZoneInfo(zone_name)).utcoffset() or timedelta(0)
+    minutes = int(offset.total_seconds() // 60)
+    sign = "-" if minutes < 0 else "+"
+    return f"{sign}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"
+
+
 engine: AsyncEngine = create_async_engine(
     settings.database_url,
     echo=settings.db_echo,
-    # The Node service pins every pooled connection to IST. Timestamps in this
-    # database are naive and IST-relative, so omitting this shifts every value
-    # by 5h30m.
-    connect_args={"server_settings": {"timezone": settings.db_timezone}},
+    # Pin every pooled connection to IST. Timestamps in this database are
+    # naive IST wall-clock, and NOW()/CURRENT_DATE/CURRENT_TIMESTAMP defaults
+    # must agree with them, so a server in another zone would shift every
+    # server-generated value by the difference.
+    connect_args={
+        "init_command": f"SET time_zone = '{_utc_offset(settings.db_timezone)}'",
+        "charset": "utf8mb4",
+    },
     pool_size=settings.db_pool_size,
     max_overflow=settings.db_max_overflow,
     pool_recycle=settings.db_pool_recycle,

@@ -55,9 +55,9 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_json: bool = True
 
-    # PostgreSQL — postgresql+asyncpg://user:password@host:port/dbname
+    # MySQL — mysql+asyncmy://user:password@host:port/dbname
     database_url: str = (
-        "postgresql+asyncpg://postgres:postgres@localhost:5432/sarkari_world"
+        "mysql+asyncmy://sarkari_world:sarkari_world@127.0.0.1:3306/sarkari_world"
     )
     db_pool_size: int = 10
     db_max_overflow: int = 5

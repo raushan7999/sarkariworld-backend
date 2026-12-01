@@ -22,6 +22,14 @@
 # Override the target with DATABASE: DATABASE=sarkariworld_dev ./deploy/migrate-prod.sh
 set -euo pipefail
 
+# Retired 2026-12-01: the API runs on MySQL now (migrations/mysql/). These are
+# Postgres migrations and must not be applied to anything live by accident.
+if [[ "${I_KNOW_THIS_IS_POSTGRES:-}" != "1" ]]; then
+  echo "migrate-prod.sh applies the retired Postgres migrations; the API is on MySQL." >&2
+  echo "Set I_KNOW_THIS_IS_POSTGRES=1 to run it against a Postgres database anyway." >&2
+  exit 1
+fi
+
 DB="${DATABASE:-sarkariworld}"
 DB_USER="${DATABASE_USER:-root}"
 DB_HOST="${DATABASE_HOST:-localhost}"

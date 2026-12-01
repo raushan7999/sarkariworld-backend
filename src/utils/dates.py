@@ -3,7 +3,7 @@
 Every timestamp this API emits is Indian Standard Time with an explicit
 `+05:30` offset, never `Z`. The database connection is pinned to
 Asia/Kolkata (see `src/db/session.py`), so naive values read back from
-Postgres are already IST wall-clock time.
+MySQL are already IST wall-clock time.
 """
 
 from datetime import UTC, datetime, timedelta, timezone
@@ -12,7 +12,7 @@ IST = timezone(timedelta(hours=5, minutes=30), "IST")
 
 
 def now_ist() -> datetime:
-    """Current time as a naive IST value, matching what Postgres stores."""
+    """Current time as a naive IST value, matching what the database stores."""
     return datetime.now(IST).replace(tzinfo=None)
 
 
@@ -41,5 +41,5 @@ def ist_day_bounds(day: str) -> tuple[datetime, datetime]:
 
 
 def utc_now() -> datetime:
-    """Timezone-aware UTC, for the one timestamptz column on User."""
+    """Timezone-aware UTC, for `User.session_invalidated_at`."""
     return datetime.now(UTC)

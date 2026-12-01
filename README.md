@@ -1,8 +1,9 @@
 # Sarkari World API
 
 FastAPI service behind the public website, admin console and Android app.
-Replaces the Node/Express `sarkariworld-api`, which it has now retired, and
-owns the same Postgres database.
+Replaces the Node/Express `sarkariworld-api`, which it has now retired. Runs on
+MySQL 8.4 (database `sarkari_world`); it moved off Postgres on 2026-12-01, see
+"Schema ownership" below.
 
 ## Setup
 
@@ -41,7 +42,7 @@ container — and put a firewall in front of it.
 ENVIRONMENT=production \
 SESSION_SECRET="<32+ random chars>" \
 BEHIND_TLS_PROXY=true \
-DATABASE_URL="postgresql+asyncpg://..." \
+DATABASE_URL="mysql+asyncmy://user:pass@127.0.0.1:3306/sarkari_world" \
 WORKERS=4 PROXY_IPS=127.0.0.1 ./run.sh prod
 ```
 
@@ -51,7 +52,7 @@ sessions.
 
 **Size workers against the connection pool.** Each worker owns its own pool, so
 total connections are `WORKERS x (DB_POOL_SIZE + DB_MAX_OVERFLOW)`. With the
-defaults that is `4 x 15 = 60`; Postgres `max_connections` is typically 100 and
+defaults that is `4 x 15 = 60`; the MySQL server's `max_connections` is 100 and
 other clients need room too. Raising workers without lowering the pool will
 exhaust the server.
 
@@ -97,7 +98,7 @@ summary, description and typed response model.
 ## Checks
 
 ```bash
-uv run pytest        # 88 tests (58 unit + 30 integration)
+uv run pytest        # 111 tests
 uv run ruff check .
 uv run ruff format .
 uv run mypy src      # strict
@@ -105,7 +106,7 @@ uv run mypy src      # strict
 
 `tests/integration/` runs against a real database and is **skipped
 automatically** when `DATABASE_URL` is unreachable, so the suite passes
-without Postgres. Those tests read existing rows and clean up everything they
+without a database. Those tests read existing rows and clean up everything they
 write, so they are safe against a developer database.
 
 ## Layout
@@ -132,12 +133,19 @@ serialises.
 
 ## Schema ownership
 
-This service now owns DDL. `migrations/` holds plain, idempotent SQL applied in
-lexical order by `deploy/migrate-prod.sh`; see `migrations/README.md` for what
-each file does and why two of them are specific to this database.
+This service owns DDL. The live schema is `migrations/mysql/0000_initial_schema.sql`
+(MySQL 8.4). Table names are PascalCase and case-sensitive (`Article` and a
+separate lowercase `article` both exist), enums are inline `ENUM` columns, and
+timestamps are `DATETIME` holding IST wall-clock time. `models/` maps onto it.
 
-The tables are still the ones Prisma created — quoted PascalCase names, native
-Postgres enum types — and `models/` maps onto them. The retired Node service's
+The database was copied from Postgres by `src/scripts/migrate_pg_to_mysql.py`,
+which carries over every table in the source (including the crawler and
+teacher-transfer tables this API never reads), and verifies every row. The
+`migrations/0000`–`0008` files are the Postgres-era history that produced the
+copied data; they are not applied to MySQL.
+
+Search no longer uses pg_trgm/tsvector: `services/articles.search_published`
+ranks published titles in Python with a port of pg_trgm's `word_similarity`. The retired Node service's
 Prisma schema is kept at `migrations/reference/schema.prisma`, because it is the
 only written definition of the crawler tables this API never reads
 (`SarkariWebsite`, `GoogleSearchQuery`, `CrawlRun`, `SearchKeywordGroup`) but

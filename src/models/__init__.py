@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models, mapped onto the existing Prisma-managed tables."""
+"""SQLAlchemy ORM models, mapped onto the MySQL tables in `migrations/mysql`."""
 
 from src.db.base import Base
 from src.models.article import Article

@@ -1,5 +1,9 @@
 # Migrations
 
+> **Retired with Postgres (2026-12-01).** The API now runs on MySQL; its schema
+> is `mysql/0000_initial_schema.sql`. The files below are the Postgres-era
+> history that produced the data copied into MySQL, kept for reference only.
+
 Plain SQL, applied in lexical order by `deploy/migrate-prod.sh`. There is no
 ledger: every file is guarded (`IF EXISTS` / `IF NOT EXISTS` / `DO` blocks) so
 re-running the whole directory is a no-op. `reference/` is documentation and is

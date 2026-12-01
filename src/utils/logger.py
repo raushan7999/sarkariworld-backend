@@ -1,7 +1,7 @@
 """Structured logging built on structlog.
 
 `configure_logging()` runs once at startup and routes *both* structlog and the
-standard library (uvicorn, sqlalchemy, asyncpg) through one processor chain, so
+standard library (uvicorn, sqlalchemy, asyncmy) through one processor chain, so
 every line on stdout has the same shape.
 
     from src.utils.logger import get_logger

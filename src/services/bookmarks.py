@@ -71,44 +71,43 @@ async def find_published_article_by_slug(
 
 _OVERVIEW_TOTALS = text("""
 SELECT
-    COUNT(*)::int                        AS bookmarks,
-    COUNT(DISTINCT "user_id")::int       AS users,
-    COUNT(DISTINCT "article_id")::int    AS articles
-FROM "Bookmark"
+    COUNT(*)                     AS bookmarks,
+    COUNT(DISTINCT `user_id`)    AS users,
+    COUNT(DISTINCT `article_id`) AS articles
+FROM `Bookmark`
 """)
 
-# `category` is cast to text because the column is a Postgres enum and this is
-# raw SQL — without the cast the driver hands back the native enum value.
+# MySQL returns an ENUM column from raw SQL as its label string already.
 _TOP_ARTICLES = text("""
-SELECT b."article_id", COUNT(*)::int AS count,
-       a."slug", a."title", a."category"::text AS category
-FROM "Bookmark" b
-LEFT JOIN "Article" a ON a."id" = b."article_id"
-GROUP BY b."article_id", a."slug", a."title", a."category"
-ORDER BY count DESC, b."article_id" ASC
+SELECT b.`article_id`, COUNT(*) AS count,
+       a.`slug`, a.`title`, a.`category` AS category
+FROM `Bookmark` b
+LEFT JOIN `Article` a ON a.`id` = b.`article_id`
+GROUP BY b.`article_id`, a.`slug`, a.`title`, a.`category`
+ORDER BY count DESC, b.`article_id` ASC
 LIMIT :limit
 """)
 
 _TOP_USERS = text("""
-SELECT b."user_id", COUNT(*)::int AS count, u."email"
-FROM "Bookmark" b
-LEFT JOIN "User" u ON u."id" = b."user_id"
-GROUP BY b."user_id", u."email"
-ORDER BY count DESC, b."user_id" ASC
+SELECT b.`user_id`, COUNT(*) AS count, u.`email`
+FROM `Bookmark` b
+LEFT JOIN `User` u ON u.`id` = b.`user_id`
+GROUP BY b.`user_id`, u.`email`
+ORDER BY count DESC, b.`user_id` ASC
 LIMIT :limit
 """)
 
 _RECENT = text("""
-SELECT "user_id", "article_id", "created_at"
-FROM "Bookmark"
-ORDER BY "created_at" DESC
+SELECT `user_id`, `article_id`, `created_at`
+FROM `Bookmark`
+ORDER BY `created_at` DESC
 LIMIT :limit
 """)
 
 _TIMELINE = text("""
-SELECT to_char("created_at", 'YYYY-MM-DD') AS day, COUNT(*)::int AS count
-FROM "Bookmark"
-WHERE "created_at" >= (CURRENT_DATE - make_interval(days => :days))
+SELECT DATE(`created_at`) AS day, COUNT(*) AS count
+FROM `Bookmark`
+WHERE `created_at` >= (CURRENT_DATE - INTERVAL :days DAY)
 GROUP BY day
 ORDER BY day ASC
 """)
@@ -136,11 +135,16 @@ async def overview(
     timeline = (await session.execute(_TIMELINE, {"days": days})).mappings().all()
 
     return {
-        "totals": dict(totals),
-        "top_articles": [dict(row) for row in top_articles],
-        "top_users": [dict(row) for row in top_users],
+        # Plain ints, whatever integer type the driver hands back for COUNT().
+        "totals": {key: int(value) for key, value in totals.items()},
+        "top_articles": [{**row, "count": int(row["count"])} for row in top_articles],
+        "top_users": [{**row, "count": int(row["count"])} for row in top_users],
         "recent": [dict(row) for row in recent],
-        "timeline": [dict(row) for row in timeline],
+        # `day` comes back as a date; the wire format is "YYYY-MM-DD".
+        "timeline": [
+            {"day": row["day"].isoformat(), "count": int(row["count"])}
+            for row in timeline
+        ],
         "window_days": days,
     }
 

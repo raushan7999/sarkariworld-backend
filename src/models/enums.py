@@ -1,6 +1,6 @@
 """Domain enums.
 
-Values mirror the Postgres enum types created by Prisma exactly — underscore
+Values mirror the MySQL ENUM column labels exactly — underscore
 form, PascalCase type names. The public API speaks hyphenated slugs; convert
 with `src.utils.slugs`.
 """
@@ -35,12 +35,7 @@ class UserRole(StrEnum):
 
 
 class StateName(StrEnum):
-    """Indian states and union territories, as stored by the `StateName` type.
-
-    Unused by this API's own endpoints but present on `User`, so it must be
-    mapped with the native enum type — binding it as text makes every INSERT
-    fail with a datatype mismatch.
-    """
+    """Indian states and union territories, as stored in `User.state`."""
 
     ANDHRA_PRADESH = "andhra_pradesh"
     ARUNACHAL_PRADESH = "arunachal_pradesh"

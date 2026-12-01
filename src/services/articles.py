@@ -10,7 +10,7 @@ import re
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Select, func, or_, select, text
+from sqlalchemy import ColumnElement, Date, Select, and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.constants.article import (
@@ -26,64 +26,84 @@ from src.utils.slugs import category_enum_to_slug
 _NON_ALNUM = re.compile(r"[^a-z0-9 ]+")
 _WHITESPACE = re.compile(r"\s+")
 
-# Ported verbatim from the Node service. Three index-driven legs — exact
-# tsvector match, trigram typo tolerance, and a normalised substring ILIKE —
-# blended and re-ranked. Every input is a bound parameter, never interpolated.
-_SEARCH_SQL = text("""
-WITH params AS (
-    SELECT
-        plainto_tsquery('simple', :q)::tsquery AS tsq,
-        CAST(:qnorm AS text)                   AS qnorm,
-        CAST(:tokens AS text[])                AS tokens
-),
-candidates AS (
-    SELECT
-        a."id", a."title", a."slug", a."description", a."category",
-        a."html_content", a."article_status",
-        a."published_at", a."created_at", a."updated_at",
-        a."author_id", a."author_name",
-        a."instagram_post_url", a."youtube_video_url", a."faq",
-        a."cover_image_url", a."links",
-        a."search_keyword", a."meta_title", a."meta_description",
-        a."title_normalized",
-        (a."title_search" @@ p.tsq)                        AS exact_hit,
-        (a."title_normalized" ILIKE '%' || p.qnorm || '%') AS substr_hit,
-        ts_rank(a."title_search", p.tsq)                   AS exact_score,
-        word_similarity(p.qnorm, a."title_normalized")     AS fuzzy_score
-    FROM "Article" a
-    CROSS JOIN params p
-    WHERE a."article_status" = 'published'
-      AND (
-        a."title_search" @@ p.tsq
-        OR p.qnorm <% a."title_normalized"
-        OR a."title_normalized" ILIKE '%' || p.qnorm || '%'
-      )
-    ORDER BY exact_hit DESC, substr_hit DESC
-    LIMIT 200
-)
-SELECT
-    c."id", c."title", c."description", c."slug",
-    c."category"::text AS "category",
-    c."html_content",
-    c."article_status"::text AS "article_status",
-    c."published_at", c."created_at", c."updated_at",
-    c."author_id", c."author_name",
-    c."instagram_post_url", c."youtube_video_url", c."faq",
-    c."cover_image_url", c."links",
-    c."search_keyword", c."meta_title", c."meta_description"
-FROM candidates c
-ORDER BY
-    c.substr_hit DESC,
-    (
-        SELECT COUNT(*)::int
-        FROM unnest((SELECT tokens FROM params)) AS token
-        WHERE c."title_normalized" ILIKE '%' || token || '%'
-    ) DESC,
-    (c.exact_score * 0.65 + c.fuzzy_score * 0.35) DESC,
-    c.fuzzy_score DESC,
-    c.published_at DESC NULLS LAST
-LIMIT :limit
-""")
+# Search used to be one Postgres query built on tsvector and pg_trgm. MySQL has
+# neither, and its FULLTEXT index has no typo tolerance, so the ranking now
+# runs here, over the titles of the published catalogue (a few hundred rows,
+# a few kilobytes). The three legs and the ordering are the ones the SQL had:
+#
+#   exact     every query word appears as a word in the title (was: tsvector @@)
+#   fuzzy     pg_trgm `word_similarity`, reimplemented below, >= 0.6 (was: <%)
+#   substring the normalised query occurs in `title_normalized` (was: ILIKE)
+#
+# The full rows are then loaded by id for the winners only.
+
+# pg_trgm's default `word_similarity_threshold`, which `<%` compared against.
+_FUZZY_THRESHOLD = 0.6
+_CANDIDATE_LIMIT = 200
+_WORD = re.compile(r"\w+")
+_TRIGRAM_WORD = re.compile(r"[a-z0-9]+")
+# ts_rank() of a match against a one-word and a multi-word AND query, which is
+# what `exact_score` contributed to the blended score.
+_EXACT_SCORE_SINGLE = 0.0607927
+_EXACT_SCORE_MULTI = 0.0991032
+
+_title_trigram_cache: dict[str, list[str]] = {}
+
+
+def _word_trigrams(text_value: str) -> list[str]:
+    """pg_trgm's trigrams, in order: each word padded as '  word '."""
+    trigrams: list[str] = []
+    for word in _TRIGRAM_WORD.findall(text_value):
+        padded = f"  {word} "
+        trigrams.extend(padded[i : i + 3] for i in range(len(padded) - 2))
+    return trigrams
+
+
+def _title_trigrams(title_normalized: str) -> list[str]:
+    cached = _title_trigram_cache.get(title_normalized)
+    if cached is None:
+        if len(_title_trigram_cache) > 20_000:
+            _title_trigram_cache.clear()
+        cached = _title_trigram_cache[title_normalized] = _word_trigrams(
+            title_normalized
+        )
+    return cached
+
+
+def _word_similarity(query_trigrams: set[str], title_trigrams: list[str]) -> float:
+    """pg_trgm `word_similarity(query, title)`.
+
+    The best similarity between the query's trigram set and any contiguous
+    extent of the title's trigram sequence, where similarity is
+    shared / (query trigrams + extent trigrams - shared).
+    """
+    query_size = len(query_trigrams)
+    if not query_size or not title_trigrams:
+        return 0.0
+    if query_trigrams.isdisjoint(title_trigrams):
+        return 0.0
+    best = 0.0
+    length = len(title_trigrams)
+    # An extent wider than this cannot beat one that is exactly the query.
+    max_extent = query_size * 3
+    for begin in range(length):
+        if title_trigrams[begin] not in query_trigrams:
+            continue  # starting on a non-shared trigram only adds to the divisor
+        seen: set[str] = set()
+        shared = 0
+        for position in range(begin, min(length, begin + max_extent)):
+            trigram = title_trigrams[position]
+            if trigram in seen:
+                continue
+            seen.add(trigram)
+            if trigram in query_trigrams:
+                shared += 1
+                score = shared / (query_size + len(seen) - shared)
+                if score > best:
+                    best = score
+                    if best >= 1.0:
+                        return best
+    return best
 
 
 def _normalise_query(query: str) -> str:
@@ -94,7 +114,7 @@ def _normalise_query(query: str) -> str:
 
 async def search_published(
     session: AsyncSession, query: str, limit: int = SEARCH_RESULT_MAX
-) -> list[dict[str, Any]]:
+) -> list[Article]:
     """Fuzzy search over published articles. Returns [] for a too-short query."""
     trimmed = str(query or "").strip()[:SEARCH_QUERY_MAX]
     # Single-character queries match too much to be useful.
@@ -104,17 +124,66 @@ async def search_published(
     normalized = _normalise_query(trimmed)
     if not normalized:
         return []
+    limit = max(1, min(limit, SEARCH_RESULT_MAX))
 
-    result = await session.execute(
-        _SEARCH_SQL,
-        {
-            "q": trimmed,
-            "qnorm": normalized,
-            "tokens": normalized.split(" "),
-            "limit": max(1, min(limit, SEARCH_RESULT_MAX)),
-        },
+    query_words = _WORD.findall(trimmed.lower())
+    tokens = normalized.split(" ")
+    query_trigrams = set(_word_trigrams(normalized))
+    exact_score = _EXACT_SCORE_MULTI if len(query_words) > 1 else _EXACT_SCORE_SINGLE
+
+    titles = await session.execute(
+        select(
+            Article.id, Article.title, Article.title_normalized, Article.published_at
+        ).where(Article.article_status == ArticleStatus.PUBLISHED)
     )
-    return [dict(row) for row in result.mappings()]
+
+    candidates: list[tuple[Any, ...]] = []
+    for article_id, title, title_normalized, published_at in titles:
+        title_normalized = title_normalized or ""
+        title_words = set(_WORD.findall((title or "").lower()))
+        exact_hit = bool(query_words) and all(w in title_words for w in query_words)
+        substr_hit = normalized in title_normalized
+        fuzzy_score = _word_similarity(
+            query_trigrams, _title_trigrams(title_normalized)
+        )
+        if not (exact_hit or substr_hit or fuzzy_score >= _FUZZY_THRESHOLD):
+            continue
+        token_hits = sum(1 for token in tokens if token in title_normalized)
+        blended = (exact_score if exact_hit else 0.0) * 0.65 + fuzzy_score * 0.35
+        candidates.append(
+            (
+                article_id,
+                exact_hit,
+                substr_hit,
+                token_hits,
+                blended,
+                fuzzy_score,
+                published_at,
+            )
+        )
+
+    # The SQL capped its candidate set before the final ranking; keep that.
+    candidates.sort(key=lambda row: (row[1], row[2]), reverse=True)
+    candidates = candidates[:_CANDIDATE_LIMIT]
+    candidates.sort(
+        key=lambda row: (
+            row[2],
+            row[3],
+            row[4],
+            row[5],
+            # published_at DESC NULLS LAST
+            row[6] is not None,
+            row[6].timestamp() if row[6] is not None else 0.0,
+        ),
+        reverse=True,
+    )
+    ranked_ids = [row[0] for row in candidates[:limit]]
+    if not ranked_ids:
+        return []
+
+    rows = await session.execute(select(Article).where(Article.id.in_(ranked_ids)))
+    by_id = {article.id: article for article in rows.scalars()}
+    return [by_id[article_id] for article_id in ranked_ids if article_id in by_id]
 
 
 def _published() -> Select[tuple[Article]]:
@@ -137,7 +206,7 @@ async def find_category_page(
         # `published_at` is not unique -- many articles share a timestamp to
         # the second -- so `id` breaks the tie. Without it, paging can repeat
         # one article on two pages and silently skip another.
-        statement.order_by(Article.published_at.desc().nulls_last(), Article.id.desc())
+        statement.order_by(Article.published_at.desc(), Article.id.desc())
         .limit(limit)
         .offset(offset)
     )
@@ -164,7 +233,7 @@ async def list_for_sitemap(
             Article.updated_at,
         )
         .where(Article.article_status == ArticleStatus.PUBLISHED)
-        .order_by(Article.published_at.desc().nulls_last(), Article.id.desc())
+        .order_by(Article.published_at.desc(), Article.id.desc())
         .limit(limit)
     )
     return [
@@ -257,6 +326,11 @@ async def find_recent_for_admin(session: AsyncSession, limit: int) -> list[Artic
     return list(result.scalars().all())
 
 
+def _count_where(*conditions: ColumnElement[bool]) -> ColumnElement[int]:
+    """`COUNT(*) FILTER (WHERE ...)`, which MySQL lacks, as COUNT(CASE ...)."""
+    return func.count(case((and_(*conditions), 1)))
+
+
 # A draft nobody has touched in this long is backlog, not work in progress.
 STALE_DRAFT_DAYS = 30
 # The window the dashboard's "recent activity" counters cover.
@@ -279,27 +353,26 @@ async def get_admin_stats(session: AsyncSession) -> dict[str, int]:
         await session.execute(
             select(
                 func.count().label("total"),
-                func.count().filter(published).label("published"),
-                func.count().filter(draft).label("draft"),
-                func.count()
-                .filter(Article.article_status == ArticleStatus.ARCHIVED)
-                .label("archived"),
+                _count_where(published).label("published"),
+                _count_where(draft).label("draft"),
+                _count_where(Article.article_status == ArticleStatus.ARCHIVED).label(
+                    "archived"
+                ),
                 # A subset of `published`, not a fourth status: the row is
                 # published but dated forward, so the public site has not
                 # surfaced it yet.
-                func.count()
-                .filter(published, Article.published_at > now)
-                .label("scheduled"),
-                func.count()
-                .filter(draft, Article.updated_at < stale_before)
-                .label("stale_drafts"),
-                func.count()
-                .filter(Article.created_at >= activity_since)
-                .label("created_recently"),
-                func.count()
-                .filter(published, Article.published_at >= activity_since)
-                .filter(Article.published_at <= now)
-                .label("published_recently"),
+                _count_where(published, Article.published_at > now).label("scheduled"),
+                _count_where(draft, Article.updated_at < stale_before).label(
+                    "stale_drafts"
+                ),
+                _count_where(Article.created_at >= activity_since).label(
+                    "created_recently"
+                ),
+                _count_where(
+                    published,
+                    Article.published_at >= activity_since,
+                    Article.published_at <= now,
+                ).label("published_recently"),
             )
         )
     ).one()
@@ -323,15 +396,15 @@ async def get_category_breakdown(session: AsyncSession) -> list[dict[str, Any]]:
             select(
                 Article.category,
                 func.count().label("total"),
-                func.count()
-                .filter(Article.article_status == ArticleStatus.PUBLISHED)
-                .label("published"),
-                func.count()
-                .filter(Article.article_status == ArticleStatus.DRAFT)
-                .label("draft"),
-                func.count()
-                .filter(Article.article_status == ArticleStatus.ARCHIVED)
-                .label("archived"),
+                _count_where(Article.article_status == ArticleStatus.PUBLISHED).label(
+                    "published"
+                ),
+                _count_where(Article.article_status == ArticleStatus.DRAFT).label(
+                    "draft"
+                ),
+                _count_where(Article.article_status == ArticleStatus.ARCHIVED).label(
+                    "archived"
+                ),
             )
             .group_by(Article.category)
             .order_by(func.count().desc())
@@ -351,46 +424,49 @@ async def get_category_breakdown(session: AsyncSession) -> list[dict[str, Any]]:
     ]
 
 
-# Days with no activity are absent from a GROUP BY, which would draw a chart
-# with a missing bar rather than a zero one. generate_series supplies the
-# full axis and the counts left-join onto it.
-_TIMELINE_SQL = text("""
-WITH days AS (
-    SELECT generate_series(
-        CURRENT_DATE - make_interval(days => :days - 1),
-        CURRENT_DATE,
-        interval '1 day'
-    )::date AS day
-)
-SELECT
-    to_char(d.day, 'YYYY-MM-DD') AS day,
-    COALESCE(c.created, 0)::int  AS created,
-    COALESCE(p.published, 0)::int AS published
-FROM days d
-LEFT JOIN (
-    SELECT "created_at"::date AS day, COUNT(*) AS created
-    FROM "Article"
-    WHERE "created_at" >= CURRENT_DATE - make_interval(days => :days - 1)
-    GROUP BY 1
-) c ON c.day = d.day
-LEFT JOIN (
-    SELECT "published_at"::date AS day, COUNT(*) AS published
-    FROM "Article"
-    WHERE "article_status" = 'published'
-      AND "published_at" >= CURRENT_DATE - make_interval(days => :days - 1)
-      AND "published_at" <= now()
-    GROUP BY 1
-) p ON p.day = d.day
-ORDER BY d.day ASC
-""")
-
-
 async def get_publishing_timeline(
     session: AsyncSession, days: int
 ) -> list[dict[str, Any]]:
-    """Articles created and published per day, over the last `days` days."""
-    rows = (await session.execute(_TIMELINE_SQL, {"days": days})).mappings().all()
-    return [dict(row) for row in rows]
+    """Articles created and published per day, over the last `days` days.
+
+    Days with no activity are absent from a GROUP BY, which would draw a chart
+    with a missing bar rather than a zero one, so the full axis is built here
+    and the counts are laid onto it.
+    """
+    now = now_ist()
+    first_day = now.date() - timedelta(days=days - 1)
+    since = datetime.combine(first_day, datetime.min.time())
+
+    created_day = func.date(Article.created_at, type_=Date)
+    created = await session.execute(
+        select(created_day, func.count())
+        .where(Article.created_at >= since)
+        .group_by(created_day)
+    )
+    published_day = func.date(Article.published_at, type_=Date)
+    published = await session.execute(
+        select(published_day, func.count())
+        .where(
+            Article.article_status == ArticleStatus.PUBLISHED,
+            Article.published_at >= since,
+            Article.published_at <= now,
+        )
+        .group_by(published_day)
+    )
+    created_by_day = {str(day): int(count) for day, count in created}
+    published_by_day = {str(day): int(count) for day, count in published}
+
+    timeline = []
+    for offset in range(days):
+        day = (first_day + timedelta(days=offset)).isoformat()
+        timeline.append(
+            {
+                "day": day,
+                "created": created_by_day.get(day, 0),
+                "published": published_by_day.get(day, 0),
+            }
+        )
+    return timeline
 
 
 async def create(session: AsyncSession, data: dict[str, Any]) -> Article:

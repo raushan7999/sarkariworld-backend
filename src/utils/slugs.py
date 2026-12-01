@@ -1,6 +1,6 @@
 """Category slug conversion and slug sanitisation.
 
-The public API speaks hyphenated slugs (`latest-job`); the Postgres enum uses
+The public API speaks hyphenated slugs (`latest-job`); the database enum uses
 underscores (`latest_job`).
 """
 

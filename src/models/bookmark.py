@@ -1,4 +1,4 @@
-"""Bookmark ORM model, mapped onto the Prisma-managed `"Bookmark"` table."""
+"""Bookmark ORM model, mapped onto the `Bookmark` table (MySQL)."""
 
 from datetime import datetime
 
