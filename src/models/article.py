@@ -40,7 +40,9 @@ class Article(Base):
         ),
         default=ArticleStatus.DRAFT,
     )
-    published_at: Mapped[datetime | None] = mapped_column(default=None)
+    #published_at: Mapped[datetime | None] = mapped_column(default=None)
+    from sqlalchemy import DateTime
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True),nullable=True)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     # No `onupdate` and no trigger: the write is explicit, in
     # `services.articles.update`, so it can be conditional on something having
