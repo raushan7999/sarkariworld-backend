@@ -28,6 +28,22 @@ class ArticleStatus(StrEnum):
     ARCHIVED = "archived"
 
 
+class TrackerStage(StrEnum):
+    """How far a reader has got with a bookmarked job."""
+
+    SAVED = "saved"
+    APPLIED = "applied"
+    ADMIT_CARD = "admit_card"
+    EXAM = "exam"
+    RESULT = "result"
+
+
+class NotificationAudience(StrEnum):
+    CATEGORY = "category"
+    SAVED = "saved"
+    ALL = "all"
+
+
 class UserRole(StrEnum):
     USER = "user"
     EDITOR = "editor"

@@ -12,15 +12,18 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.constants.article import LOCATION_MAX, QUALIFICATION_MAX
 from src.models.enums import ArticleCategory
 from src.models.user import User
 from src.utils.article_payload import (
     normalise_article_links,
     normalise_cover_image_url,
     normalise_faq_list,
+    normalise_key_dates,
     normalise_meta_description,
     normalise_meta_title,
     normalise_search_keyword,
+    normalise_short_text,
     normalise_url_title_list,
 )
 from src.utils.html import render_markdown, sanitize_article_html
@@ -89,6 +92,20 @@ def build_article_data(
         )
     if "cover_image_url" in payload:
         data["cover_image_url"] = normalise_cover_image_url(payload["cover_image_url"])
+
+    for field in ("total_posts", "apply_start_date", "apply_last_date"):
+        if field in payload:
+            data[field] = payload[field]
+    if "last_date_tentative" in payload:
+        data["last_date_tentative"] = bool(payload["last_date_tentative"])
+    if "qualification" in payload:
+        data["qualification"] = normalise_short_text(
+            payload["qualification"], QUALIFICATION_MAX
+        )
+    if "location" in payload:
+        data["location"] = normalise_short_text(payload["location"], LOCATION_MAX)
+    if "key_dates" in payload:
+        data["key_dates"] = normalise_key_dates(_as_dicts(payload["key_dates"]))
 
     if author is not None:
         data["author_id"] = str(author.id)

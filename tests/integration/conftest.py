@@ -1,7 +1,7 @@
 """Fixtures for tests that need a real database.
 
 The whole package is skipped when `DATABASE_URL` points nowhere reachable, so
-`pytest` still passes on a machine without Postgres.
+`pytest` still passes on a machine without MySQL.
 
 Every test that writes cleans up after itself; these run against a developer
 database with real data and must leave it exactly as they found it.

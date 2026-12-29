@@ -2,8 +2,7 @@
 
 FastAPI service behind the public website, admin console and Android app.
 Replaces the Node/Express `sarkariworld-api`, which it has now retired. Runs on
-MySQL 8.4 (database `sarkari_world`); it moved off Postgres on 2026-12-01, see
-"Schema ownership" below.
+MySQL 8.4 (database `sarkari_world`); see "Schema ownership" below.
 
 ## Setup
 
@@ -138,18 +137,10 @@ This service owns DDL. The live schema is `migrations/mysql/0000_initial_schema.
 separate lowercase `article` both exist), enums are inline `ENUM` columns, and
 timestamps are `DATETIME` holding IST wall-clock time. `models/` maps onto it.
 
-The database was copied from Postgres by `src/scripts/migrate_pg_to_mysql.py`,
-which carries over every table in the source (including the crawler and
-teacher-transfer tables this API never reads), and verifies every row. The
-`migrations/0000`–`0008` files are the Postgres-era history that produced the
-copied data; they are not applied to MySQL.
+The same database also holds crawler and teacher-transfer tables that this API
+never reads but sibling apps do.
 
-Search no longer uses pg_trgm/tsvector: `services/articles.search_published`
-ranks published titles in Python with a port of pg_trgm's `word_similarity`. The retired Node service's
-Prisma schema is kept at `migrations/reference/schema.prisma`, because it is the
-only written definition of the crawler tables this API never reads
-(`SarkariWebsite`, `GoogleSearchQuery`, `CrawlRun`, `SearchKeywordGroup`) but
-sibling apps do.
+Search ranks published titles in Python: see `services/articles.search_published`.
 
 Two ways this service differs from the Node one it replaced, which matter to
 anything still pointed at the old contract:

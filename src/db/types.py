@@ -1,4 +1,4 @@
-"""Column types that paper over MySQL/Postgres differences."""
+"""Column types that MySQL has no native equivalent for."""
 
 from __future__ import annotations
 
@@ -15,10 +15,10 @@ from src.utils.dates import IST
 class AwareDateTime(TypeDecorator[datetime]):
     """A timezone-aware timestamp, stored as IST wall-clock in a DATETIME.
 
-    MySQL's DATETIME has no offset. The columns that were `timestamptz` in
-    Postgres (`Article.published_at`, `User.session_invalidated_at`) still
-    need to round-trip as aware values: `tokens.is_revoked` reads a naive
-    value as UTC, which would shift every sign-out by 5h30m.
+    MySQL's DATETIME has no offset. `Article.published_at` and
+    `User.session_invalidated_at` need to round-trip as aware values:
+    `tokens.is_revoked` reads a naive value as UTC, which would shift every
+    sign-out by 5h30m.
 
     On write an aware value is converted to IST and stripped; a naive value is
     taken to be IST already, like every other timestamp in this database. On

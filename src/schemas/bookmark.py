@@ -4,19 +4,23 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
+from src.models.enums import TrackerStage
+from src.schemas.article import ArticleFacts
 from src.utils.dates import to_ist_iso
 
 
-class BookmarkedArticle(BaseModel):
+class BookmarkedArticle(ArticleFacts):
     """The article a bookmark points at, when it still exists."""
 
     slug: str
     title: str
+    meta_title: str | None = None
     category: str
 
 
 class BookmarkItem(BaseModel):
     article_id: int
+    stage: TrackerStage = TrackerStage.SAVED
     created_at: datetime | None = None
     # Null when the article was deleted or unpublished after bookmarking.
     article: BookmarkedArticle | None = None
@@ -37,6 +41,18 @@ class BookmarkToggleRequest(BaseModel):
 class BookmarkToggleResponse(BaseModel):
     slug: str
     bookmarked: bool
+
+
+class BookmarkStageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    slug: str = Field(min_length=1, max_length=200)
+    stage: TrackerStage
+
+
+class BookmarkStageResponse(BaseModel):
+    slug: str
+    stage: TrackerStage
 
 
 class BookmarkRow(BaseModel):

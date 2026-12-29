@@ -58,7 +58,7 @@ class User(Base):
     api_key_revoked_at: Mapped[datetime | None]
 
     last_login_at: Mapped[datetime | None]
-    # Timezone-aware: was `timestamptz` in Postgres. See `AwareDateTime`.
+    # Timezone-aware. See `AwareDateTime`.
     session_invalidated_at: Mapped[datetime | None] = mapped_column(AwareDateTime())
 
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())

@@ -44,6 +44,24 @@ class ConflictError(AppError):
     message = "Resource already exists"
 
 
+class TooManyRequestsError(AppError):
+    status_code = status.HTTP_429_TOO_MANY_REQUESTS
+    code = "too_many_requests"
+    message = "Too many requests. Try again later."
+
+
+class NotConfiguredError(AppError):
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    code = "not_configured"
+    message = "This feature is not set up on the server."
+
+
+class UpstreamError(AppError):
+    status_code = status.HTTP_502_BAD_GATEWAY
+    code = "upstream_error"
+    message = "Another service did not accept the request."
+
+
 class UnauthorizedError(AppError):
     status_code = status.HTTP_401_UNAUTHORIZED
     code = "unauthorized"

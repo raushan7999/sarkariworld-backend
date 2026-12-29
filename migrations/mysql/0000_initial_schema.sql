@@ -1,20 +1,14 @@
 -- MySQL 8.4 schema for the four tables this API reads and writes.
 --
--- Ported from the Prisma-managed Postgres schema. Differences that matter:
---
--- * Timestamps are DATETIME holding IST wall-clock time, exactly as the
---   Postgres `timestamp without time zone` columns did. The two former
---   `timestamptz` columns (Article.published_at, User.session_invalidated_at)
---   are also stored as IST wall-clock; the ORM re-attaches the offset on read
---   (see `src/db/types.py`).
--- * jsonb and text[] become JSON.
--- * Postgres enums become inline ENUMs with the same labels in the same order.
--- * Unique text columns become VARCHAR so they can be indexed. Identifiers that
---   Postgres compared case-sensitively (slug, url, google id, api keys) use
---   utf8mb4_bin so uniqueness and equality stay case-sensitive.
--- * `title_search` (tsvector) is gone: search ranking is done in Python, see
---   `services/articles.search_published`. `title_normalized` stays as a stored
---   generated column with the same expression.
+-- * Timestamps are DATETIME holding IST wall-clock time. The ORM re-attaches
+--   the offset on read for Article.published_at and
+--   User.session_invalidated_at (see `src/db/types.py`).
+-- * Lists and objects are JSON columns; enums are inline ENUMs.
+-- * Unique text columns are VARCHAR so they can be indexed. Identifiers that
+--   must compare case-sensitively (slug, url, google id, api keys) use
+--   utf8mb4_bin.
+-- * Search ranking is done in Python, see `services/articles.search_published`.
+--   `title_normalized` is a stored generated column.
 
 CREATE TABLE `Article` (
     `id`                 INT          NOT NULL AUTO_INCREMENT,

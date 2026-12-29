@@ -10,6 +10,7 @@ Never build an Article from a spread request body — go through
 """
 
 import re
+from datetime import date
 from typing import Any
 
 from src.constants.article import (
@@ -17,6 +18,8 @@ from src.constants.article import (
     FAQ_ANSWER_MAX,
     FAQ_MAX_ITEMS,
     FAQ_QUESTION_MAX,
+    KEY_DATE_LABEL_MAX,
+    KEY_DATES_MAX,
     LINK_CTA_MAX,
     LINK_URL_MAX,
     LINKS_MAX,
@@ -113,6 +116,31 @@ def normalise_search_keyword(value: Any) -> list[str]:
         if len(out) >= SEARCH_KEYWORD_MAX_ITEMS:
             break
     return out
+
+
+def normalise_short_text(value: Any, limit: int) -> str | None:
+    collapsed = _collapse(value)
+    return collapsed[:limit].rstrip() if collapsed else None
+
+
+def normalise_key_dates(value: Any) -> list[dict[str, str]]:
+    """Return `[{label, date}]`, ISO dates, oldest first, de-duplicated."""
+    if not isinstance(value, list):
+        return []
+    seen: set[tuple[str, str]] = set()
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        label = _collapse(item.get("label"))[:KEY_DATE_LABEL_MAX]
+        try:
+            day = date.fromisoformat(str(item.get("date") or "")).isoformat()
+        except ValueError:
+            continue
+        if label:
+            seen.add((day, label))
+    return [{"label": label, "date": day} for day, label in sorted(seen)][
+        :KEY_DATES_MAX
+    ]
 
 
 def normalise_article_links(value: Any) -> list[dict[str, str]]:

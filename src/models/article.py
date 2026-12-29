@@ -1,9 +1,19 @@
 """Article ORM model, mapped onto the `Article` table (MySQL)."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import JSON, Enum, FetchedValue, Integer, String, Text, func
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Date,
+    Enum,
+    FetchedValue,
+    Integer,
+    String,
+    Text,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db.base import Base
@@ -41,7 +51,7 @@ class Article(Base):
         ),
         default=ArticleStatus.DRAFT,
     )
-    # Timezone-aware: was `timestamptz` in Postgres. See `AwareDateTime`.
+    # Timezone-aware. See `AwareDateTime`.
     published_at: Mapped[datetime | None] = mapped_column(AwareDateTime(), default=None)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     # No `onupdate` and no trigger: the write is explicit, in
@@ -64,6 +74,17 @@ class Article(Base):
     search_keyword: Mapped[list[str]] = mapped_column(JSON, default=list)
     meta_title: Mapped[str | None] = mapped_column(String(60), default=None)
     meta_description: Mapped[str | None] = mapped_column(String(160), default=None)
+
+    # Structured facts. All optional: most categories have only some of them,
+    # and articles written before these columns existed have none.
+    total_posts: Mapped[int | None] = mapped_column(Integer, default=None)
+    qualification: Mapped[str | None] = mapped_column(String(160), default=None)
+    location: Mapped[str | None] = mapped_column(String(120), default=None)
+    apply_start_date: Mapped[date | None] = mapped_column(Date, default=None)
+    apply_last_date: Mapped[date | None] = mapped_column(Date, default=None)
+    last_date_tentative: Mapped[bool] = mapped_column(Boolean, default=False)
+    # `[{"label": "Written exam", "date": "2026-11-21"}]`, oldest first.
+    key_dates: Mapped[list[dict[str, str]]] = mapped_column(JSON, default=list)
 
     # GENERATED ALWAYS ... STORED, so it refreshes on every title change.
     # Mapped so search can read it; never written.

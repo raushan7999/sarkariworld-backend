@@ -37,6 +37,8 @@ async def list_posts(
     date_field: Annotated[Literal["created_at", "updated_at"], Query()] = "created_at",
     date_from: Annotated[str | None, Query(pattern=r"^\d{4}-\d{2}-\d{2}$")] = None,
     date_to: Annotated[str | None, Query(pattern=r"^\d{4}-\d{2}-\d{2}$")] = None,
+    scheduled: Annotated[bool | None, Query()] = None,
+    sort: Annotated[Literal["newest", "closing", "title"], Query()] = "newest",
     page: Annotated[int | None, Query(ge=1)] = None,
     per_page: Annotated[int | None, Query(ge=1)] = None,
 ) -> AdminPage[AdminArticleCard]:
@@ -55,6 +57,8 @@ async def list_posts(
         date_field=date_field,
         date_from=date_from,
         date_to=date_to,
+        scheduled=scheduled,
+        sort=sort,
         limit=params.per_page,
         offset=params.offset,
     )
@@ -124,13 +128,13 @@ async def update_post(
         raise ConflictError(f"Slug already in use: {body['slug']}")
 
     data = build_article_data(body, author=actor)
-    # First transition to published stamps the date.
-    if (
-        data.get("article_status") is ArticleStatus.PUBLISHED
-        and article.published_at is None
-        and not data.get("published_at")
+    # A published article always has a date: the first time it goes live, or when
+    # the request clears the date, which would leave it undated and sorted last.
+    resulting_status = data.get("article_status", article.article_status)
+    if resulting_status is ArticleStatus.PUBLISHED and not data.get(
+        "published_at", article.published_at
     ):
-        data["published_at"] = now_ist()
+        data["published_at"] = article.published_at or now_ist()
 
     updated = await articles.update(session, article, data)
     logger.info("admin_post_update", slug=slug, article_id=updated.id)

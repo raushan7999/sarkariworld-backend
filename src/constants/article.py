@@ -16,6 +16,13 @@ CATEGORY_SLUGS: tuple[str, ...] = (
     "blog",
 )
 
+# Categories whose dates readers plan around: forms, exams and results. Tender
+# bids and tax or Aadhaar deadlines stay on their own pages and off the public
+# calendar and the "closing this week" list.
+EXAM_CATEGORY_SLUGS: tuple[str, ...] = CATEGORY_SLUGS[
+    : CATEGORY_SLUGS.index("scholarship") + 1
+]
+
 CATEGORY_LABELS: dict[str, str] = {
     "latest-job": "Latest Job",
     "admit-card": "Admit Card",
@@ -62,6 +69,17 @@ URL_TITLE_LIST_MAX = 20
 URL_TITLE_TITLE_MAX = 200
 SEARCH_KEYWORD_MAX_ITEMS = 24
 SEARCH_KEYWORD_ITEM_MAX = 80
+QUALIFICATION_MAX = 160
+LOCATION_MAX = 120
+TOTAL_POSTS_MAX = 10_000_000
+KEY_DATES_MAX = 12
+KEY_DATE_LABEL_MAX = 80
+# Longest window `GET /v1/calendar` serves: a month grid plus its neighbours.
+CALENDAR_MAX_DAYS = 100
+CLOSING_MAX_DAYS = 60
+LATEST_MAX = 50
+# A description shorter than this makes a poor search result snippet.
+SNIPPET_MIN = 60
 WEB_URL_MAX = 2100
 WEB_URL_TITLE_MAX = 300
 WEB_URL_DOMAIN_MAX = 253

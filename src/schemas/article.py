@@ -11,16 +11,28 @@ Three tiers, each widening the one above:
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 
 from src.constants.article import (
     DESCRIPTION_MAX,
     HTML_CONTENT_MAX,
+    KEY_DATE_LABEL_MAX,
+    KEY_DATES_MAX,
+    LOCATION_MAX,
+    QUALIFICATION_MAX,
     SLUG_MAX,
     TITLE_MAX,
+    TOTAL_POSTS_MAX,
 )
 from src.models.article import Article
 from src.models.enums import ArticleStatus
@@ -30,7 +42,28 @@ from src.utils.slugs import category_enum_to_slug
 CategorySlug = str
 
 
-class ArticleCard(BaseModel):
+class KeyDate(BaseModel):
+    """One dated event other than the last date to apply."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(min_length=1, max_length=KEY_DATE_LABEL_MAX)
+    date: date
+
+
+class ArticleFacts(BaseModel):
+    """The structured facts a reader decides on. Every one is optional."""
+
+    total_posts: int | None = None
+    qualification: str | None = None
+    location: str | None = None
+    apply_start_date: date | None = None
+    apply_last_date: date | None = None
+    last_date_tentative: bool = False
+    key_dates: list[KeyDate] = Field(default_factory=list)
+
+
+class ArticleCard(ArticleFacts):
     """Compact shape for list endpoints."""
 
     model_config = ConfigDict(from_attributes=True)
@@ -141,6 +174,22 @@ class ArticleBase(BaseModel):
     youtube_video_url: list[Any] | None = None
     cover_image_url: str | None = None
     published_at: datetime | None = None
+    total_posts: int | None = Field(default=None, ge=1, le=TOTAL_POSTS_MAX)
+    qualification: str | None = Field(default=None, max_length=QUALIFICATION_MAX)
+    location: str | None = Field(default=None, max_length=LOCATION_MAX)
+    apply_start_date: date | None = None
+    apply_last_date: date | None = None
+    last_date_tentative: bool | None = None
+    key_dates: list[KeyDate] | None = Field(default=None, max_length=KEY_DATES_MAX)
+
+    @field_validator("apply_last_date")
+    @classmethod
+    def _last_date_after_start(cls, value: date | None, info: Any) -> date | None:
+        """Catches a swapped pair. Only when one request carries both."""
+        start = info.data.get("apply_start_date")
+        if value is not None and start is not None and value < start:
+            raise ValueError("The last date is before applications open.")
+        return value
 
 
 class ArticleCreate(ArticleBase):
@@ -176,6 +225,28 @@ class ArticleStatusUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     status: ArticleStatus
+
+
+class CalendarEvent(BaseModel):
+    """One dated thing on the calendar, pointing at the article it is from."""
+
+    date: date
+    kind: Literal["last", "exam", "other"]
+    label: str
+    tentative: bool = False
+    slug: str
+    title: str
+    # `meta_title` when there is one: short enough for a calendar cell.
+    short_title: str
+    category: CategorySlug
+
+
+class ArticleProblems(BaseModel):
+    """A live article that is hard to find, or may mislead a reader."""
+
+    slug: str
+    title: str
+    problems: list[str]
 
 
 class SitemapEntry(BaseModel):
@@ -300,6 +371,10 @@ class MetaLimits(BaseModel):
     url_title_list_max: int
     url_title_title_max: int
     cover_image_url_max: int
+    qualification_max: int
+    location_max: int
+    key_dates_max: int
+    key_date_label_max: int
 
 
 class MetaResponse(BaseModel):

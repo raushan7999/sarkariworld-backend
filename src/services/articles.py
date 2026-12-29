@@ -7,43 +7,45 @@ Only `published` rows are ever returned by the public helpers.
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import ColumnElement, Date, Select, and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.constants.article import (
+    CALENDAR_MAX_DAYS,
+    EXAM_CATEGORY_SLUGS,
     SEARCH_QUERY_MAX,
     SEARCH_RESULT_MAX,
     SITEMAP_MAX_ROWS,
+    SNIPPET_MIN,
 )
 from src.models.article import Article
 from src.models.enums import ArticleCategory, ArticleStatus
 from src.utils.dates import ist_day_bounds, now_ist
-from src.utils.slugs import category_enum_to_slug
+from src.utils.slugs import category_enum_to_slug, category_slug_to_enum
 
 _NON_ALNUM = re.compile(r"[^a-z0-9 ]+")
 _WHITESPACE = re.compile(r"\s+")
 
-# Search used to be one Postgres query built on tsvector and pg_trgm. MySQL has
-# neither, and its FULLTEXT index has no typo tolerance, so the ranking now
-# runs here, over the titles of the published catalogue (a few hundred rows,
-# a few kilobytes). The three legs and the ordering are the ones the SQL had:
+# MySQL's FULLTEXT index has no typo tolerance, so search ranking runs here,
+# over the titles of the published catalogue (a few hundred rows, a few
+# kilobytes). A title is a candidate if any of three legs matches:
 #
-#   exact     every query word appears as a word in the title (was: tsvector @@)
-#   fuzzy     pg_trgm `word_similarity`, reimplemented below, >= 0.6 (was: <%)
-#   substring the normalised query occurs in `title_normalized` (was: ILIKE)
+#   exact     every query word appears as a word in the title
+#   fuzzy     trigram word similarity, implemented below, >= 0.6
+#   substring the normalised query occurs in `title_normalized`
 #
 # The full rows are then loaded by id for the winners only.
 
-# pg_trgm's default `word_similarity_threshold`, which `<%` compared against.
+# Minimum word similarity for a fuzzy match.
 _FUZZY_THRESHOLD = 0.6
 _CANDIDATE_LIMIT = 200
 _WORD = re.compile(r"\w+")
 _TRIGRAM_WORD = re.compile(r"[a-z0-9]+")
-# ts_rank() of a match against a one-word and a multi-word AND query, which is
-# what `exact_score` contributed to the blended score.
+# What an exact match on a one-word and a multi-word query contributes to the
+# blended score.
 _EXACT_SCORE_SINGLE = 0.0607927
 _EXACT_SCORE_MULTI = 0.0991032
 
@@ -51,7 +53,7 @@ _title_trigram_cache: dict[str, list[str]] = {}
 
 
 def _word_trigrams(text_value: str) -> list[str]:
-    """pg_trgm's trigrams, in order: each word padded as '  word '."""
+    """Trigrams, in order: each word padded as '  word '."""
     trigrams: list[str] = []
     for word in _TRIGRAM_WORD.findall(text_value):
         padded = f"  {word} "
@@ -71,7 +73,7 @@ def _title_trigrams(title_normalized: str) -> list[str]:
 
 
 def _word_similarity(query_trigrams: set[str], title_trigrams: list[str]) -> float:
-    """pg_trgm `word_similarity(query, title)`.
+    """Trigram word similarity of a query and a title.
 
     The best similarity between the query's trigram set and any contiguous
     extent of the title's trigram sequence, where similarity is
@@ -134,7 +136,7 @@ async def search_published(
     titles = await session.execute(
         select(
             Article.id, Article.title, Article.title_normalized, Article.published_at
-        ).where(Article.article_status == ArticleStatus.PUBLISHED)
+        ).where(_live())
     )
 
     candidates: list[tuple[Any, ...]] = []
@@ -162,7 +164,7 @@ async def search_published(
             )
         )
 
-    # The SQL capped its candidate set before the final ranking; keep that.
+    # Cap the candidate set before the final ranking.
     candidates.sort(key=lambda row: (row[1], row[2]), reverse=True)
     candidates = candidates[:_CANDIDATE_LIMIT]
     candidates.sort(
@@ -186,8 +188,35 @@ async def search_published(
     return [by_id[article_id] for article_id in ranked_ids if article_id in by_id]
 
 
+def _live() -> ColumnElement[bool]:
+    """Published, and past its go-live time.
+
+    An article published with a future `published_at` is scheduled: staff see
+    it, readers do not until the time comes.
+    """
+    return and_(
+        Article.article_status == ArticleStatus.PUBLISHED,
+        or_(Article.published_at.is_(None), Article.published_at <= now_ist()),
+    )
+
+
 def _published() -> Select[tuple[Article]]:
-    return select(Article).where(Article.article_status == ArticleStatus.PUBLISHED)
+    return select(Article).where(_live())
+
+
+def _closing_first() -> list[ColumnElement[Any]]:
+    """Open jobs by nearest last date, then undated ones, then closed ones."""
+    today = now_ist().date()
+    return [
+        case(
+            (Article.apply_last_date >= today, 0),
+            (Article.apply_last_date.is_(None), 1),
+            else_=2,
+        ).asc(),
+        case((Article.apply_last_date >= today, Article.apply_last_date)).asc(),
+        Article.published_at.desc(),
+        Article.id.desc(),
+    ]
 
 
 async def find_published_by_slug(session: AsyncSession, slug: str) -> Article | None:
@@ -196,9 +225,14 @@ async def find_published_by_slug(session: AsyncSession, slug: str) -> Article | 
 
 
 async def find_category_page(
-    session: AsyncSession, category: ArticleCategory, *, limit: int, offset: int
+    session: AsyncSession,
+    category: ArticleCategory,
+    *,
+    limit: int,
+    offset: int,
+    sort: str = "newest",
 ) -> tuple[list[Article], int]:
-    """One page of published articles in a category, newest first."""
+    """One page of published articles in a category."""
     statement = _published().where(Article.category == category)
 
     total = await session.scalar(select(func.count()).select_from(statement.subquery()))
@@ -206,11 +240,166 @@ async def find_category_page(
         # `published_at` is not unique -- many articles share a timestamp to
         # the second -- so `id` breaks the tie. Without it, paging can repeat
         # one article on two pages and silently skip another.
-        statement.order_by(Article.published_at.desc(), Article.id.desc())
+        statement.order_by(
+            *(
+                _closing_first()
+                if sort == "closing"
+                else [Article.published_at.desc(), Article.id.desc()]
+            )
+        )
         .limit(limit)
         .offset(offset)
     )
     return list(result.scalars().all()), int(total or 0)
+
+
+async def find_latest(session: AsyncSession, limit: int) -> list[Article]:
+    """The newest live articles across every category."""
+    result = await session.execute(
+        _published()
+        .order_by(Article.published_at.desc(), Article.id.desc())
+        .limit(limit)
+    )
+    return list(result.scalars().all())
+
+
+def _exam_related() -> ColumnElement[bool]:
+    return Article.category.in_(
+        [category_slug_to_enum(slug) for slug in EXAM_CATEGORY_SLUGS]
+    )
+
+
+async def find_closing(session: AsyncSession, *, days: int) -> list[Article]:
+    """Live articles whose last date falls in the next `days` days, soonest
+    first. Today counts as the first day."""
+    today = now_ist().date()
+    result = await session.execute(
+        _published()
+        .where(
+            Article.apply_last_date.between(today, today + timedelta(days=days - 1)),
+            _exam_related(),
+        )
+        .order_by(Article.apply_last_date, Article.id)
+    )
+    return list(result.scalars().all())
+
+
+# Labels an editor types for the exam itself, as opposed to something about it.
+_EXAM_LABEL = re.compile(
+    r"\b(exam|examination|test|paper|cbt|tier|phase|prelims?|mains?|interview)\b", re.I
+)
+_NOT_THE_EXAM = re.compile(
+    r"admit|hall ticket|city|result|answer|key|register|registration|apply"
+    r"|application|correction|fee|notice|syllabus|objection|merit|score",
+    re.I,
+)
+
+
+def event_kind(label: str) -> str:
+    """`exam` when the label names a sitting, otherwise `other`."""
+    if _EXAM_LABEL.search(label) and not _NOT_THE_EXAM.search(label):
+        return "exam"
+    return "other"
+
+
+async def find_calendar(
+    session: AsyncSession, first: date, last: date, *, published_only: bool = True
+) -> list[dict[str, Any]]:
+    """Every last date and key date between two days, inclusive.
+
+    `key_dates` is a JSON list, so its dates are filtered here rather than in
+    SQL. Only the few columns an event needs are loaded.
+    """
+    last = min(last, first + timedelta(days=CALENDAR_MAX_DAYS))
+    visible = (
+        and_(_live(), _exam_related())
+        if published_only
+        else Article.article_status != ArticleStatus.ARCHIVED
+    )
+    rows = await session.execute(
+        select(
+            Article.slug,
+            Article.title,
+            Article.meta_title,
+            Article.category,
+            Article.apply_last_date,
+            Article.last_date_tentative,
+            Article.key_dates,
+        ).where(
+            visible,
+            or_(
+                Article.apply_last_date.between(first, last),
+                func.json_length(Article.key_dates) > 0,
+            ),
+        )
+    )
+    events: list[dict[str, Any]] = []
+    for row in rows:
+        base = {
+            "slug": row.slug,
+            "title": row.title,
+            "short_title": row.meta_title or row.title,
+            "category": category_enum_to_slug(row.category),
+        }
+        if row.apply_last_date and first <= row.apply_last_date <= last:
+            events.append(
+                {
+                    **base,
+                    "date": row.apply_last_date,
+                    "kind": "last",
+                    "label": "Last date to apply",
+                    "tentative": bool(row.last_date_tentative),
+                }
+            )
+        for item in row.key_dates:
+            day = date.fromisoformat(item["date"])
+            if first <= day <= last:
+                events.append(
+                    {
+                        **base,
+                        "date": day,
+                        "kind": event_kind(item["label"]),
+                        "label": item["label"],
+                    }
+                )
+    order = {"last": 0, "exam": 1, "other": 2}
+    events.sort(key=lambda event: (event["date"], order[event["kind"]], event["title"]))
+    return events
+
+
+async def find_problems(session: AsyncSession) -> list[dict[str, Any]]:
+    """Live articles a search engine or a reader would trip over."""
+    today = now_ist().date()
+    rows = await session.execute(
+        select(
+            Article.slug,
+            Article.title,
+            Article.description,
+            Article.meta_description,
+            Article.links,
+            Article.category,
+            Article.apply_last_date,
+            Article.last_date_tentative,
+        )
+        .where(_live())
+        .order_by(Article.published_at.desc(), Article.id.desc())
+    )
+    found = []
+    for row in rows:
+        problems = []
+        if not row.links and row.category is not ArticleCategory.BLOG:
+            problems.append("No official link")
+        if row.apply_last_date and row.apply_last_date < today:
+            problems.append("Last date has passed, still live")
+        elif row.category is ArticleCategory.LATEST_JOB and not row.apply_last_date:
+            problems.append("No last date, so it is missing from the calendar")
+        if len((row.meta_description or row.description or "").strip()) < SNIPPET_MIN:
+            problems.append("Google description is too short")
+        if row.last_date_tentative:
+            problems.append("Last date is still tentative")
+        if problems:
+            found.append({"slug": row.slug, "title": row.title, "problems": problems})
+    return found
 
 
 async def list_for_sitemap(
@@ -232,7 +421,7 @@ async def list_for_sitemap(
             Article.published_at,
             Article.updated_at,
         )
-        .where(Article.article_status == ArticleStatus.PUBLISHED)
+        .where(_live())
         .order_by(Article.published_at.desc(), Article.id.desc())
         .limit(limit)
     )
@@ -250,11 +439,7 @@ async def list_for_sitemap(
 async def count_published(session: AsyncSession) -> int:
     """Total published articles, so the sitemap route can report truncation."""
     return int(
-        await session.scalar(
-            select(func.count())
-            .select_from(Article)
-            .where(Article.article_status == ArticleStatus.PUBLISHED)
-        )
+        await session.scalar(select(func.count()).select_from(Article).where(_live()))
         or 0
     )
 
@@ -288,6 +473,8 @@ async def find_for_admin_page(
     date_to: str | None,
     limit: int,
     offset: int,
+    scheduled: bool | None = None,
+    sort: str = "newest",
 ) -> tuple[list[Article], int]:
     """Filtered admin listing across every status."""
     statement = select(Article)
@@ -303,6 +490,14 @@ async def find_for_admin_page(
         statement = statement.where(Article.category == category)
     if status is not None:
         statement = statement.where(Article.article_status == status)
+    if scheduled is not None:
+        is_scheduled = and_(
+            Article.article_status == ArticleStatus.PUBLISHED,
+            Article.published_at > now_ist(),
+        )
+        statement = statement.where(
+            is_scheduled if scheduled else func.coalesce(is_scheduled, 0) == 0
+        )
 
     column = Article.updated_at if date_field == "updated_at" else Article.created_at
     if date_from:
@@ -311,8 +506,13 @@ async def find_for_admin_page(
         statement = statement.where(column < ist_day_bounds(date_to)[1])
 
     total = await session.scalar(select(func.count()).select_from(statement.subquery()))
+    order: list[ColumnElement[Any]] = [column.desc(), Article.id.desc()]
+    if sort == "closing":
+        order = _closing_first()
+    elif sort == "title":
+        order = [Article.title.asc(), Article.id.asc()]
     result = await session.execute(
-        statement.order_by(column.desc(), Article.id.desc()).limit(limit).offset(offset)
+        statement.order_by(*order).limit(limit).offset(offset)
     )
     return list(result.scalars().all()), int(total or 0)
 

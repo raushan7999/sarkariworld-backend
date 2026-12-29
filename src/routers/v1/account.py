@@ -10,9 +10,12 @@ from fastapi import APIRouter, Depends, Query
 
 from src.dependencies import AuthedUser, SessionDep, require_auth
 from src.exceptions import NotFoundError
+from src.schemas.article import ArticleFacts
 from src.schemas.bookmark import (
     BookmarkedArticle,
     BookmarkItem,
+    BookmarkStageRequest,
+    BookmarkStageResponse,
     BookmarkToggleRequest,
     BookmarkToggleResponse,
 )
@@ -47,11 +50,17 @@ async def list_bookmarks(
         BookmarkItem(
             article_id=bookmark.article_id,
             created_at=bookmark.created_at,
+            stage=bookmark.stage,
             article=(
                 BookmarkedArticle(
                     slug=article.slug,
                     title=article.title,
+                    meta_title=article.meta_title,
                     category=category_enum_to_slug(article.category),
+                    **{
+                        field: getattr(article, field)
+                        for field in ArticleFacts.model_fields
+                    },
                 )
                 if article is not None
                 else None
@@ -81,3 +90,13 @@ async def toggle_bookmark(
         bookmarked=bookmarked,
     )
     return BookmarkToggleResponse(slug=payload.slug, bookmarked=bookmarked)
+
+
+@router.put("/bookmarks/stage", summary="Move a tracked job to another stage")
+async def set_bookmark_stage(
+    payload: BookmarkStageRequest, user: AuthedUser, session: SessionDep
+) -> BookmarkStageResponse:
+    """Idempotent, so a client can safely retry or replay it when syncing."""
+    if not await bookmarks.set_stage(session, user.id, payload.slug, payload.stage):
+        raise NotFoundError(f"Not in your tracker: {payload.slug}")
+    return BookmarkStageResponse(slug=payload.slug, stage=payload.stage)

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.article import Article
 from src.models.bookmark import Bookmark
-from src.models.enums import ArticleStatus
+from src.models.enums import ArticleStatus, TrackerStage
 from src.schemas.pagination import PageParams
 
 
@@ -51,6 +51,22 @@ async def toggle(session: AsyncSession, user_id: int, article_id: int) -> bool:
         return False
 
     session.add(Bookmark(user_id=user_id, article_id=article_id))
+    await session.commit()
+    return True
+
+
+async def set_stage(
+    session: AsyncSession, user_id: int, slug: str, stage: TrackerStage
+) -> bool:
+    """Move a tracked job along. False when the reader has not saved it."""
+    bookmark = await session.scalar(
+        select(Bookmark)
+        .join(Article, Article.id == Bookmark.article_id)
+        .where(Bookmark.user_id == user_id, Article.slug == slug)
+    )
+    if bookmark is None:
+        return False
+    bookmark.stage = stage
     await session.commit()
     return True
 

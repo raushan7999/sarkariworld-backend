@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     # allow-lists; the admin surface accepts the union.
     admin_cors_origins: list[str] = Field(default_factory=list)
 
+    # Push notifications. Path to a Firebase service-account JSON file. Empty
+    # turns sending off; the console then says so instead of failing.
+    fcm_service_account_file: str | None = None
+
     # Logging
     log_level: str = "INFO"
     log_json: bool = True

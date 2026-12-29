@@ -2,10 +2,11 @@
 
 from datetime import datetime
 
-from sqlalchemy import Integer, UniqueConstraint, func
+from sqlalchemy import Enum, Integer, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db.base import Base
+from src.models.enums import TrackerStage
 
 
 class Bookmark(Base):
@@ -19,4 +20,14 @@ class Bookmark(Base):
     # deleted articles. Joins are done explicitly in the service layer.
     user_id: Mapped[int] = mapped_column(Integer)
     article_id: Mapped[int] = mapped_column(Integer)
+    stage: Mapped[TrackerStage] = mapped_column(
+        Enum(
+            TrackerStage,
+            name="TrackerStage",
+            native_enum=True,
+            create_type=False,
+            values_callable=lambda enum: [member.value for member in enum],
+        ),
+        default=TrackerStage.SAVED,
+    )
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())

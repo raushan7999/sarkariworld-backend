@@ -9,7 +9,7 @@ route cannot be added without it.
 from fastapi import APIRouter, Depends
 
 from src.dependencies import require_manage
-from src.routers.v1.admin import analytics, bookmarks, posts, users, web_urls
+from src.routers.v1.admin import analytics, bookmarks, posts, site, users, web_urls
 from src.schemas.common import ADMIN_RESPONSES
 
 router = APIRouter(
@@ -23,5 +23,6 @@ router.include_router(posts.publish_router)
 router.include_router(users.router)
 router.include_router(web_urls.router)
 router.include_router(bookmarks.router)
+router.include_router(site.router)
 
 __all__ = ["router"]

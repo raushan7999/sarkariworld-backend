@@ -1,6 +1,7 @@
 """Dashboard counters, content analytics, and the constants the admin SPA
 needs to validate forms client-side."""
 
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Query
@@ -11,6 +12,8 @@ from src.constants.auth import AUTH_PROVIDERS
 from src.dependencies import SessionDep
 from src.models.enums import ArticleStatus, UserRole
 from src.schemas.article import (
+    ArticleProblems,
+    CalendarEvent,
     CategoryBreakdownRow,
     DashboardResponse,
     MetaLimits,
@@ -54,6 +57,26 @@ async def publishing_timeline(
     return [TimelinePoint.model_validate(row) for row in rows]
 
 
+@router.get("/analytics/problems", summary="Live articles that need fixing")
+async def article_problems(session: SessionDep) -> list[ArticleProblems]:
+    """Live articles with a missing link, a thin description or a stale date."""
+    rows = await articles.find_problems(session)
+    return [ArticleProblems.model_validate(row) for row in rows]
+
+
+@router.get("/calendar", summary="Dates of every article that is not archived")
+async def admin_calendar(
+    session: SessionDep,
+    date_from: Annotated[date, Query(alias="from")],
+    date_to: Annotated[date, Query(alias="to")],
+) -> list[CalendarEvent]:
+    """Like the public calendar, but drafts and scheduled articles count too."""
+    rows = await articles.find_calendar(
+        session, date_from, date_to, published_only=False
+    )
+    return [CalendarEvent.model_validate(row) for row in rows]
+
+
 @router.get("/meta", summary="Enums and field limits")
 async def meta() -> MetaResponse:
     """Everything the admin form needs to validate client-side.
@@ -79,5 +102,9 @@ async def meta() -> MetaResponse:
             url_title_list_max=caps.URL_TITLE_LIST_MAX,
             url_title_title_max=caps.URL_TITLE_TITLE_MAX,
             cover_image_url_max=caps.COVER_IMAGE_URL_MAX,
+            qualification_max=caps.QUALIFICATION_MAX,
+            location_max=caps.LOCATION_MAX,
+            key_dates_max=caps.KEY_DATES_MAX,
+            key_date_label_max=caps.KEY_DATE_LABEL_MAX,
         ),
     )
